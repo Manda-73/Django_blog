@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Category: {{ category.name }}{% endblock %}
+{% block content %}
+<h2>Category: {{ category.name }}</h2>
+{% for post in posts %}
+    <div class="mb-3">
+        <h4><a href="{{ post.get_absolute_url }}">{{ post.title }}</a></h4>
+        <p>{{ post.excerpt|truncatechars:150 }}</p>
+    </div>
+{% empty %}
+    <p>No posts in this category.</p>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,7 @@
+Django==4.2.7
+psycopg2-binary>=2.9.10
+python-decouple==3.8
+pillow==12.0.0
+Whoosh==2.7.4
+numpy>=2.1
+scikit-learn>=1.6

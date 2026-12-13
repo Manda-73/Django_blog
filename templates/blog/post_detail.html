@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }} - Blog{% endblock %}
+{% block content %}
+<div class="row">
+    <div class="col-md-8">
+        <h2>{{ post.title }}</h2>
+        <p class="text-muted">By {{ post.author }} • {{ post.published_at|date:"F j, Y" }}</p>
+        {% if post.featured_image %}
+            <img src="{{ post.featured_image.url }}" class="img-fluid mb-3" alt="{{ post.title }}">
+        {% endif %}
+        <p>{{ post.content|linebreaks }}</p>
+        
+        <!-- Comments -->
+        <h4 class="mt-5">Comments</h4>
+        {% for comment in comments %}
+            <div class="border p-2 mb-2">
+                <strong>{{ comment.author }}</strong> ({{ comment.created_at|date:"F j, Y H:i" }})
+                <p>{{ comment.content }}</p>
+            </div>
+        {% empty %}
+            <p>No comments yet.</p>
+        {% endfor %}
+
+        {% if user.is_authenticated %}
+            <form method="post" action="{% url 'blog:add_comment' post.slug %}">
+                {% csrf_token %}
+                {{ comment_form.as_p }}
+                <button type="submit" class="btn btn-primary">Add Comment</button>
+            </form>
+        {% else %}
+            <p><a href="{% url 'accounts:login' %}">Login</a> to comment.</p>
+        {% endif %}
+    </div>
+
+    <div class="col-md-4">
+        <h5>Recommended Posts</h5>
+        <ul class="list-group">
+            {% for r in recommended_posts %}
+                <li class="list-group-item d-flex justify-content-between align-items-center">
+                    <a href="{{ r.get_absolute_url }}">{{ r.title }}</a>
+                    {% if r.similarity is not None %}
+                        <span class="badge badge-info badge-pill ml-2"
+                              title="Cosine similarity of TF-IDF vectors">{% widthratio r.similarity 1 100 %}% match</span>
+                    {% else %}
+                        <span class="badge badge-light badge-pill ml-2"
+                              title="Shares a tag or category, or is popular">related</span>
+                    {% endif %}
+                </li>
+            {% empty %}
+                <li class="list-group-item text-muted">No recommendations yet.</li>
+            {% endfor %}
+        </ul>
+        <small class="text-muted d-block mt-2">Ranked by cosine similarity of TF-IDF vectors.</small>
+    </div>
+</div>
+{% endblock %}
