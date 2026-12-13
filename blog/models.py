@@ -2,6 +2,9 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
+from pgvector.django import HnswIndex, VectorField
+
+EMBEDDING_DIMENSIONS = 384  # all-MiniLM-L6-v2; see blog/embeddings.py
 
 
 class Category(models.Model):
@@ -43,9 +46,16 @@ class Post(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     published_at = models.DateTimeField(blank=True, null=True)
     views = models.PositiveIntegerField(default=0)
+    # Sentence embedding of the post, kept up to date by blog/signals.py.
+    embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS, null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            # Approximate nearest-neighbour index for cosine distance (<=>).
+            HnswIndex(name='post_embedding_hnsw', fields=['embedding'],
+                      m=16, ef_construction=64, opclasses=['vector_cosine_ops']),
+        ]
 
     def __str__(self):
         return self.title

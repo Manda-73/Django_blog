@@ -1,70 +1,25 @@
-"""Content-based post recommendations.
+"""Related-post recommendations using embeddings and pgvector.
 
-Every published post is turned into a TF-IDF vector (title, excerpt, content,
-category and tags, with title and tags weighted higher), and posts are ranked
-by cosine similarity to the one being read. The similarity matrix is cached
-and invalidated whenever a post changes (see blog/signals.py). If scikit-learn
-is missing, or a post has no similar content, simpler tag/category/popularity
-matches fill the remaining slots.
+Every post has a sentence embedding (see blog/embeddings.py) stored in a
+pgvector column with an HNSW index. To recommend posts, PostgreSQL finds the
+k nearest neighbours of the current post's vector by cosine distance:
+
+    SELECT ... ORDER BY embedding <=> current_embedding LIMIT k
+
+Cosine similarity = 1 - cosine distance; it's shown on the post page as "% match".
+If a post has no embedding yet, or there aren't enough similar posts, posts
+sharing tags or the category fill the remaining slots.
 """
 
-import logging
-import re
-import string
-
-from django.core.cache import cache
+from pgvector.django import CosineDistance
 
 from .models import Post
 
-logger = logging.getLogger(__name__)
-
-try:
-    import numpy as np
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
-
-    ML_AVAILABLE = True
-except ImportError:
-    ML_AVAILABLE = False
-
-CACHE_KEY = 'posts_similarity_matrix'
-CACHE_TIMEOUT = 60 * 60
-MIN_SIMILARITY = 0.05  # below this, two posts aren't meaningfully related
-
-
-def invalidate_recommendations():
-    cache.delete(CACHE_KEY)
-
-
-def clean_text(text):
-    text = re.sub(r'<[^>]+>', ' ', text)  # strip HTML tags
-    text = text.translate(str.maketrans(string.punctuation, ' ' * len(string.punctuation)))
-    return ' '.join(text.lower().split())
-
-
-def get_post_content(post):
-    """Text used to describe a post. Title and tags are repeated to weight them higher."""
-    tags = ' '.join(tag.name for tag in post.tags.all())
-    category = post.category.name if post.category else ''
-    parts = [
-        post.title, post.title,
-        tags, tags,
-        category,
-        post.excerpt or '',
-        post.content,
-    ]
-    return ' '.join(p for p in parts if p)
+MIN_SIMILARITY = 0.25  # below this, two posts aren't meaningfully related
 
 
 def get_recommended_posts(current_post, num_recommendations=4):
-    recommended = []
-    if ML_AVAILABLE:
-        try:
-            recommended = get_ml_recommendations(current_post, num_recommendations)
-        except Exception:
-            logger.exception("ML recommendations failed; using simple recommendations")
-            recommended = []
-
+    recommended = get_embedding_recommendations(current_post, num_recommendations)
     if len(recommended) < num_recommendations:
         exclude_ids = {current_post.id, *(p.id for p in recommended)}
         recommended += get_simple_recommendations(
@@ -72,58 +27,23 @@ def get_recommended_posts(current_post, num_recommendations=4):
     return recommended
 
 
-def calculate_similarity_matrix():
-    posts = list(Post.objects.filter(status='published')
-                 .select_related('category').prefetch_related('tags'))
-    if len(posts) < 2:
-        return None
-
-    documents = [clean_text(get_post_content(post)) for post in posts]
-    n_docs = len(documents)
-    vectorizer = TfidfVectorizer(
-        stop_words='english',
-        ngram_range=(1, 1),  # single words; bigrams were too sparse for short posts
-        sublinear_tf=True,
-        max_features=5000,
-        min_df=1,
-        # Ignore words that appear in almost every post, once there are enough posts
-        # for that to mean something.
-        max_df=0.85 if n_docs >= 5 else 1.0,
-    )
-    try:
-        tfidf_matrix = vectorizer.fit_transform(documents)
-    except ValueError:  # e.g. every post contains only stop words
-        return None
-
-    data = {
-        'similarity_matrix': cosine_similarity(tfidf_matrix),
-        'post_ids': [post.id for post in posts],
-    }
-    cache.set(CACHE_KEY, data, CACHE_TIMEOUT)
-    return data
-
-
-def get_ml_recommendations(current_post, num_recommendations=4):
-    data = cache.get(CACHE_KEY) or calculate_similarity_matrix()
-    if not data or current_post.id not in data['post_ids']:
+def get_embedding_recommendations(current_post, num_recommendations=4):
+    if current_post.embedding is None:
         return []
 
-    post_ids = data['post_ids']
-    scores = data['similarity_matrix'][post_ids.index(current_post.id)]
+    nearest = (
+        Post.objects.filter(status='published', embedding__isnull=False)
+        .exclude(pk=current_post.pk)
+        .annotate(distance=CosineDistance('embedding', current_post.embedding))
+        .order_by('distance')  # served by the HNSW index on large tables
+        .select_related('author', 'category')[:num_recommendations]
+    )
 
-    ranked = [
-        (post_ids[i], float(scores[i])) for i in np.argsort(scores)[::-1]
-        if post_ids[i] != current_post.id and scores[i] >= MIN_SIMILARITY
-    ][:num_recommendations]
-
-    posts = (Post.objects.filter(id__in=[pid for pid, _ in ranked], status='published')
-             .select_related('author', 'category'))
-    by_id = {post.id: post for post in posts}
     recommended = []
-    for pid, score in ranked:
-        if pid in by_id:
-            by_id[pid].similarity = score  # cosine similarity, 0..1, shown on the post page
-            recommended.append(by_id[pid])
+    for post in nearest:
+        post.similarity = 1 - post.distance
+        if post.similarity >= MIN_SIMILARITY:
+            recommended.append(post)
     return recommended
 
 

@@ -95,3 +95,8 @@ EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
 # Whoosh full-text search index location
 SEARCH_INDEX_DIR = BASE_DIR / 'search_index'
+
+# Sentence-transformer model used for post embeddings (downloaded on first use).
+# Changing it requires a model with the same output size as Post.embedding, then
+# `python manage.py embed_posts`.
+EMBEDDING_MODEL = config('EMBEDDING_MODEL', default='sentence-transformers/all-MiniLM-L6-v2')

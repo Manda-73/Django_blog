@@ -54,3 +54,4 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(f'Created {created_count} sample post(s)'))
         call_command('create_search_index', stdout=self.stdout)
+        call_command('embed_posts', stdout=self.stdout)

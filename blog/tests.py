@@ -3,7 +3,6 @@ import tempfile
 from pathlib import Path
 
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -13,7 +12,7 @@ from .search import create_search_index, search_posts
 
 
 class BlogTestCase(TestCase):
-    """Each test gets its own empty search index directory and a clean cache."""
+    """Each test gets its own empty search index directory."""
 
     def setUp(self):
         self.index_dir = tempfile.mkdtemp()
@@ -21,7 +20,6 @@ class BlogTestCase(TestCase):
         override.enable()
         self.addCleanup(override.disable)
         self.addCleanup(shutil.rmtree, self.index_dir, ignore_errors=True)
-        cache.clear()
 
         self.user = User.objects.create_user('alice', password='S3cure-pass-123')
         self.other = User.objects.create_user('bob', password='S3cure-pass-123')
@@ -129,24 +127,36 @@ class SearchTests(BlogTestCase):
 
 
 class RecommendationTests(BlogTestCase):
-    def test_recommends_most_similar_content(self):
-        tfidf = self.make_post('TF-IDF vectors', 'tfidf vectors cosine similarity text documents',
-                               category=self.ml)
-        cosine = self.make_post('Cosine similarity', 'cosine similarity between text vectors',
-                                category=self.ml)
-        self.make_post('Bootstrap grid', 'responsive css layout columns', category=self.web)
-        recs = get_recommended_posts(tfidf, num_recommendations=1)
-        self.assertEqual(recs, [cosine])
+    """Uses the real embedding model (downloaded on first run)."""
+
+    def test_new_and_edited_posts_get_embeddings(self):
+        post = self.make_post('Docker basics', 'containers and images')
+        post.refresh_from_db()
+        self.assertEqual(len(post.embedding), 384)
+        before = post.embedding.copy()
+
+        post.content = 'baking bread with sourdough starter'
+        post.save()
+        post.refresh_from_db()
+        self.assertNotEqual(list(post.embedding), list(before))
+
+    def test_recommends_by_meaning_not_just_shared_words(self):
+        # The car and automobile posts share almost no words, which TF-IDF would miss.
+        car = self.make_post('Buying your first car',
+                             'Check the engine, the mileage and the insurance cost before you buy.')
+        auto = self.make_post('Choosing an automobile',
+                              'What to inspect on a used vehicle: motor condition, odometer, premiums.')
+        self.make_post('Sourdough bread', 'Feed the starter, knead the dough and bake it hot.')
+        self.make_post('CSS grid layouts', 'Rows, columns and responsive web page design.')
+
+        recs = get_recommended_posts(car, num_recommendations=1)
+        self.assertEqual(recs, [auto])
+        self.assertGreater(recs[0].similarity, 0.4)
 
     def test_never_recommends_itself_or_drafts(self):
-        post = self.make_post('Main', 'alpha beta gamma')
-        self.make_post('Draft', 'alpha beta gamma', status='draft')
-        other = self.make_post('Other', 'delta epsilon')
-        self.assertEqual(get_recommended_posts(post), [other])
-
-    def test_new_post_invalidates_cache(self):
-        first = self.make_post('Neural networks', 'deep learning neural networks training')
-        self.make_post('Gardening', 'plants soil water sunlight')
-        get_recommended_posts(first)  # fills the cache
-        similar = self.make_post('Training networks', 'neural networks deep learning layers')
-        self.assertEqual(get_recommended_posts(first, num_recommendations=1), [similar])
+        post = self.make_post('Neural networks', 'training deep neural networks with backpropagation')
+        self.make_post('Draft', 'training deep neural networks with backpropagation', status='draft')
+        other = self.make_post('Convolutional networks', 'deep learning for images with CNNs')
+        recs = get_recommended_posts(post)
+        self.assertNotIn(post, recs)
+        self.assertEqual(recs, [other])

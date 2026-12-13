@@ -40,7 +40,7 @@
                     <a href="{{ r.get_absolute_url }}">{{ r.title }}</a>
                     {% if r.similarity is not None %}
                         <span class="badge badge-info badge-pill ml-2"
-                              title="Cosine similarity of TF-IDF vectors">{% widthratio r.similarity 1 100 %}% match</span>
+                              title="Cosine similarity of the posts' sentence embeddings">{% widthratio r.similarity 1 100 %}% match</span>
                     {% else %}
                         <span class="badge badge-light badge-pill ml-2"
                               title="Shares a tag or category, or is popular">related</span>
@@ -50,7 +50,7 @@
                 <li class="list-group-item text-muted">No recommendations yet.</li>
             {% endfor %}
         </ul>
-        <small class="text-muted d-block mt-2">Ranked by cosine similarity of TF-IDF vectors.</small>
+        <small class="text-muted d-block mt-2">Ranked by cosine similarity of sentence embeddings (pgvector).</small>
     </div>
 </div>
 {% endblock %}
